@@ -20,8 +20,9 @@ FUNDS = {
 def fetch_price(ticker):
     """Live price from Stooq (free, no API key)."""
     url = f"https://stooq.com/q/l/?s={ticker.lower()}.us&f=sd2t2ohlcv&h&e=csv"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     try:
-        resp = requests.get(url, timeout=10)
+        resp = requests.get(url, headers=headers, timeout=10)
         resp.raise_for_status()
         rows = resp.text.strip().split("\n")
         if len(rows) < 2:
@@ -33,16 +34,40 @@ def fetch_price(ticker):
         return float(close) if close and close != "N/D" else None
     except Exception:
         return None
+from datetime import timedelta
 
-def build_report():
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    lines = [f"Weekly ETF Income Digest — {today}", "=" * 40, ""]
+def fetch_1y_return(ticker):
+    """Trailing 1-year price return (excludes dividends) — historical fact, not a prediction."""
+    url = f"https://stooq.com/q/d/l/?s={ticker.lower()}.us&i=d"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    try:
+        resp = requests.get(url, headers=headers, timeout=10)
+        resp.raise_for_status()
+        lines = resp.text.strip().split("\n")
+        closes = []
+        for line in lines[1:]:
+            parts = line.split(",")
+            if len(parts) >= 5 and parts[4] not in ("", "N/D"):
+                closes.append((parts[0], float(parts[4])))
+        if len(closes) < 2:
+            return None
+        latest_close = closes[-1][1]
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=365)).strftime("%Y-%m-%d")
+        past_closes = [c for d, c in closes if d <= cutoff]
+        past_close = past_closes[-1] if past_closes else closes[0][1]
+        return (latest_close / past_close - 1) * 100
+    except Exception:
+        return None
+
+
     for ticker, meta in FUNDS.items():
         price = fetch_price(ticker)
         price_str = f"${price:.2f}" if price else "price unavailable"
+        ret_1y = fetch_1y_return(ticker)
+        ret_str = f"{ret_1y:+.1f}% (trailing 1yr, price only)" if ret_1y is not None else "unavailable"
         lines.append(
             f"{ticker} — {meta['desc']}\n"
-            f"  Price: {price_str} | Reference yield: ~{meta['yield_pct']}% | "
+            f"  Price: {price_str} | 1yr return: {ret_str} | Reference yield: ~{meta['yield_pct']}% | "
             f"Expense ratio: {meta['expense']}% | Pays: {meta['freq']}"
         )
         lines.append("")
