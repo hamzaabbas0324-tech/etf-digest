@@ -1,7 +1,7 @@
 import os
 import smtplib
 from email.mime.text import MIMEText
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import requests
 
 # Reference data — updated manually (yields/expense ratios move slowly).
@@ -17,12 +17,14 @@ FUNDS = {
     "PFFA": {"desc": "Leveraged preferred stock", "expense": 1.53, "yield_pct": 10.0, "freq": "Monthly"},
 }
 
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+
 def fetch_price(ticker):
     """Live price from Stooq (free, no API key)."""
     url = f"https://stooq.com/q/l/?s={ticker.lower()}.us&f=sd2t2ohlcv&h&e=csv"
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     try:
-        resp = requests.get(url, headers=headers, timeout=10)
+        resp = requests.get(url, headers=HEADERS, timeout=10)
         resp.raise_for_status()
         rows = resp.text.strip().split("\n")
         if len(rows) < 2:
@@ -34,14 +36,13 @@ def fetch_price(ticker):
         return float(close) if close and close != "N/D" else None
     except Exception:
         return None
-from datetime import timedelta
+
 
 def fetch_1y_return(ticker):
     """Trailing 1-year price return (excludes dividends) — historical fact, not a prediction."""
     url = f"https://stooq.com/q/d/l/?s={ticker.lower()}.us&i=d"
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     try:
-        resp = requests.get(url, headers=headers, timeout=10)
+        resp = requests.get(url, headers=HEADERS, timeout=10)
         resp.raise_for_status()
         lines = resp.text.strip().split("\n")
         closes = []
@@ -60,6 +61,9 @@ def fetch_1y_return(ticker):
         return None
 
 
+def build_report():
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    lines = [f"Daily ETF Income Digest — {today}", "=" * 40, ""]
     for ticker, meta in FUNDS.items():
         price = fetch_price(ticker)
         price_str = f"${price:.2f}" if price else "price unavailable"
@@ -75,6 +79,10 @@ def fetch_1y_return(ticker):
         "Reference yields/expense ratios are manually maintained (they move slowly) — "
         "edit the FUNDS table in etf_digest.py to refresh them."
     )
+    lines.append(
+        "1yr return is historical price movement only (no dividends included) — "
+        "it tells you what happened, not what will happen."
+    )
     lines.append("")
     lines.append(
         "Informational only, not financial advice. Higher yields usually mean capped "
@@ -83,15 +91,20 @@ def fetch_1y_return(ticker):
     )
     return "\n".join(lines)
 
+
 def send_email(body):
     msg = MIMEText(body)
-    msg["Subject"] = f"Weekly ETF Digest — {datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+    msg["Subject"] = f"Daily ETF Digest — {datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
     msg["From"] = os.environ["EMAIL_ADDRESS"]
     msg["To"] = os.environ["TO_EMAIL"]
 
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
         server.login(os.environ["EMAIL_ADDRESS"], os.environ["EMAIL_PASSWORD"])
         server.send_message(msg)
+
 
 if __name__ == "__main__":
     report = build_report()
