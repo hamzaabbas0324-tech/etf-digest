@@ -1,7 +1,8 @@
 import os
+import time
 import smtplib
 from email.mime.text import MIMEText
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 import requests
 
 # Reference data — updated manually (yields/expense ratios move slowly).
@@ -17,46 +18,37 @@ FUNDS = {
     "PFFA": {"desc": "Leveraged preferred stock", "expense": 1.53, "yield_pct": 10.0, "freq": "Monthly"},
 }
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+API_KEY = os.environ["TWELVE_DATA_KEY"]
 
 
 def fetch_price(ticker):
-    """Live price from Stooq (free, no API key)."""
-    url = f"https://stooq.com/q/l/?s={ticker.lower()}.us&f=sd2t2ohlcv&h&e=csv"
+    """Live price from Twelve Data (free API key)."""
+    url = f"https://api.twelvedata.com/price?symbol={ticker}&apikey={API_KEY}"
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=10)
+        resp = requests.get(url, timeout=10)
         resp.raise_for_status()
-        rows = resp.text.strip().split("\n")
-        if len(rows) < 2:
-            return None
-        fields = rows[0].split(",")
-        values = rows[1].split(",")
-        data = dict(zip(fields, values))
-        close = data.get("Close")
-        return float(close) if close and close != "N/D" else None
+        data = resp.json()
+        price = data.get("price")
+        return float(price) if price else None
     except Exception:
         return None
 
 
 def fetch_1y_return(ticker):
     """Trailing 1-year price return (excludes dividends) — historical fact, not a prediction."""
-    url = f"https://stooq.com/q/d/l/?s={ticker.lower()}.us&i=d"
+    url = (
+        f"https://api.twelvedata.com/time_series?symbol={ticker}"
+        f"&interval=1day&outputsize=260&apikey={API_KEY}"
+    )
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=10)
+        resp = requests.get(url, timeout=10)
         resp.raise_for_status()
-        lines = resp.text.strip().split("\n")
-        closes = []
-        for line in lines[1:]:
-            parts = line.split(",")
-            if len(parts) >= 5 and parts[4] not in ("", "N/D"):
-                closes.append((parts[0], float(parts[4])))
-        if len(closes) < 2:
+        data = resp.json()
+        values = data.get("values")
+        if not values or len(values) < 2:
             return None
-        latest_close = closes[-1][1]
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=365)).strftime("%Y-%m-%d")
-        past_closes = [c for d, c in closes if d <= cutoff]
-        past_close = past_closes[-1] if past_closes else closes[0][1]
-        return (latest_close / past_close - 1) * 100
+        closes = [float(v["close"]) for v in reversed(values)]  # oldest -> newest
+        return (closes[-1] / closes[0] - 1) * 100
     except Exception:
         return None
 
@@ -66,9 +58,13 @@ def build_report():
     lines = [f"Daily ETF Income Digest — {today}", "=" * 40, ""]
     for ticker, meta in FUNDS.items():
         price = fetch_price(ticker)
+        time.sleep(8)  # stay under the free plan's 8-requests-per-minute limit
         price_str = f"${price:.2f}" if price else "price unavailable"
+
         ret_1y = fetch_1y_return(ticker)
+        time.sleep(8)
         ret_str = f"{ret_1y:+.1f}% (trailing 1yr, price only)" if ret_1y is not None else "unavailable"
+
         lines.append(
             f"{ticker} — {meta['desc']}\n"
             f"  Price: {price_str} | 1yr return: {ret_str} | Reference yield: ~{meta['yield_pct']}% | "
