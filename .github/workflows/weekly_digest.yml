@@ -2,7 +2,7 @@ name: Weekly ETF Digest
 
 on:
   schedule:
-    - cron: "30 15 * * *"   # 15:30 UTC Monday = 7:30am Pacific Standard Time
+    - cron: "30 15 * * *"   # 15:30 UTC daily = 7:30am Pacific Standard Time
   workflow_dispatch:          # adds a manual "Run workflow" button for testing
 
 jobs:
@@ -26,4 +26,5 @@ jobs:
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
           TWELVE_DATA_KEY: ${{ secrets.TWELVE_DATA_KEY }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
         run: python etf_digest.py
